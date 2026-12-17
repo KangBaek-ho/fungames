@@ -236,6 +236,25 @@
   }
   .settingsBtn:hover{background:var(--grid);}
   .settingsBtn:disabled{opacity:.6;cursor:default;}
+  main{position:relative;}
+  .profileDock{position:absolute;top:28px;left:calc(100% + 14px);display:flex;align-items:center;gap:10px;}
+  @media (max-width:1540px){ .profileDock{position:static;margin-bottom:18px;} }
+  .avatar{
+    width:56px;height:56px;border-radius:50%;flex:none;cursor:pointer;
+    border:2px solid var(--ink);color:#fff;font-weight:800;font-size:22px;
+    display:flex;align-items:center;justify-content:center;
+    background-size:cover;background-position:center;overflow:hidden;user-select:none;
+  }
+  .avatar:hover{box-shadow:3px 3px 0 var(--ink);}
+  .profName{font-weight:800;font-size:16px;cursor:pointer;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .profName:hover{text-decoration:underline;color:var(--blue);}
+  #nickInput{
+    width:100%;padding:11px 12px;border:2px solid var(--ink);border-radius:10px;
+    font-size:14px;color:var(--ink);background:var(--paper);outline:none;margin:6px 0 10px;
+  }
+  #nickInput:focus{border-color:var(--blue);box-shadow:0 0 0 3px #dbe6ff;}
+  .nickHint{font-size:11px;color:var(--ink-dim);line-height:1.5;margin-bottom:12px;}
+  .nickErr{font-size:12px;font-weight:700;color:#d33;min-height:16px;margin-bottom:6px;}
   .offlineMsg{
     font-size:11px;font-weight:700;color:var(--ink-dim);
     text-align:right;max-width:230px;line-height:1.4;
@@ -343,6 +362,11 @@
 </header>
 
 <main>
+  <div class="profileDock" id="profileDock">
+    <div class="avatar" id="avatarEl"><span id="avatarInitial">닉</span></div>
+    <div class="profName" id="profName">닉네임</div>
+    <input type="file" id="avatarFile" accept="image/*" hidden>
+  </div>
   <div class="countRow"><span id="countNum">2</span><span id="countSuffixEl">개의 게임</span></div>
   <div class="grid" id="grid"></div>
   <div class="emptyState" id="emptyState">검색 결과가 없어요. 다른 조건으로 찾아보세요.</div>
@@ -382,6 +406,23 @@
     <div class="settingsRow">
       <div class="settingsRowLabel" id="inappLabelEl">앱 안에서 열기</div>
       <button class="settingsDetailBtn" id="inappBtn">자동</button>
+    </div>
+  </div>
+</div>
+
+<div class="settingsOverlay" id="nickOverlay">
+  <div class="settingsCard">
+    <div class="settingsHeader">
+      <div class="settingsTitle" id="nickTitleEl">닉네임 정하기</div>
+      <button class="settingsCloseBtn" id="nickCloseBtn">✕</button>
+    </div>
+    <div class="nickHint" id="nickHintEl"></div>
+    <input type="text" id="nickInput" maxlength="12" autocomplete="off" spellcheck="false">
+    <button class="settingsDetailBtn" id="photoClearBtn" style="margin-bottom:8px">사진 지우기</button>
+    <div class="nickErr" id="nickErr"></div>
+    <div class="errBtns">
+      <button class="errBtn errBtnPrimary" id="nickSaveBtn">저장</button>
+      <button class="errBtn" id="nickClearBtn">지우기</button>
     </div>
   </div>
 </div>
@@ -793,13 +834,14 @@ function inStandaloneApp(){
   if(pref === 'off') return false;
   return detectApp();
 }
-function openGameInApp(game){ openUrlInApp(game.url, game.name); }
+function openGameInApp(game){ openUrlInApp(withNick(game.url), game.name); }
 function openUrlInApp(url, title){
   gameFrameUrl = url;
   const lang = (typeof currentLang !== 'undefined' && currentLang === 'en') ? 'en' : 'ko';
   document.getElementById('gfClose').textContent = lang === 'en' ? '✕ Close' : '✕ 닫기';
   document.getElementById('gfTitle').textContent = title || '';
   gameFrame.src = url;
+  gameFrame.onload = ()=>{ try{ gameFrame.contentWindow.postMessage({type:'fungames-nickname', nickname:getNick()}, '*'); }catch(e){} };
   gameFrameWrap.style.display = 'flex';
   try{ history.pushState({fgGame:1}, ''); }catch(e){}
 }
@@ -817,7 +859,7 @@ function openGameInNewTab(game){
   if(inStandaloneApp()){ openGameInApp(game); return true; }
   // noopener 를 쓰면 반환값이 항상 null 이라 성공 여부를 알 수 없어서, 열고 나서 opener 를 끊어요.
   let w = null;
-  try{ w = window.open(game.url, '_blank'); }catch(e){ w = null; }
+  try{ w = window.open(withNick(game.url), '_blank'); }catch(e){ w = null; }
   if(!w){ showError(573); return false; }   // 573: 게임 창을 열 수 없음(차단 등)
   try{ w.opener = null; }catch(e){}
   return true;
@@ -1394,6 +1436,7 @@ function applyLanguage(lang){
   if(window.refreshClockLabels) refreshClockLabels();
   if(window.refreshInstallLabel) refreshInstallLabel();
   if(window.refreshInappLabel) refreshInappLabel();
+  if(window.refreshNickLabel) refreshNickLabel();
 }
 
 settingsBtn.addEventListener('click', ()=>{
@@ -1411,6 +1454,100 @@ languageDetailBtn.addEventListener('click', ()=>{
 languageOptions.querySelectorAll('.langOption').forEach(btn=>{
   btn.addEventListener('click', ()=>applyLanguage(btn.dataset.lang));
 });
+
+// ---- 닉네임 (모든 게임 공통) ----
+const NICK_KEY = 'fungames_nickname';
+const NICK_T = {
+  ko:{def:'닉네임', ini:'닉', photoClear:'사진 지우기', photoErr:'사진을 불러오지 못했어요.', btn:'닉네임 정하기', title:'닉네임 정하기', ph:'닉네임 (1~12자)', save:'저장', clear:'지우기',
+      hint:'여기서 정한 닉네임이 기록되고, 연결된 모든 게임에서 같이 쓰여요.',
+      empty:'닉네임을 입력해 주세요.', saved:'닉네임을 저장했어요 ✓'},
+  en:{def:'Nickname', ini:'N', photoClear:'Remove photo', photoErr:'Could not load the photo.', btn:'Set nickname', title:'Set nickname', ph:'Nickname (1-12 chars)', save:'Save', clear:'Clear',
+      hint:'Your nickname is saved and used in all connected games.',
+      empty:'Please enter a nickname.', saved:'Nickname saved ✓'}
+};
+const nickT = ()=>NICK_T[currentLang] || NICK_T.ko;
+function getNick(){ try{ return (localStorage.getItem(NICK_KEY) || '').trim(); }catch(e){ return ''; } }
+function setNick(v){ try{ if(v) localStorage.setItem(NICK_KEY, v); else localStorage.removeItem(NICK_KEY); }catch(e){} }
+function withNick(url){
+  const n = getNick();
+  if(!n) return url;
+  try{ const u = new URL(url, location.href); u.searchParams.set('nick', n); return u.toString(); }catch(e){ return url; }
+}
+const nickOverlay = document.getElementById('nickOverlay');
+const nickInput = document.getElementById('nickInput');
+const nickErr = document.getElementById('nickErr');
+// ---- 프로필 (원형 아바타 + 닉네임) ----
+const AV_GRAD_KEY = 'fungames_avatar_grad', AV_IMG_KEY = 'fungames_avatar_img';
+function getAvatarGrad(){
+  let g = ''; try{ g = localStorage.getItem(AV_GRAD_KEY) || ''; }catch(e){}
+  if(!g){
+    const h = Math.floor(Math.random()*360), h2 = (h + 40 + Math.floor(Math.random()*90)) % 360;
+    g = `linear-gradient(135deg, hsl(${h} 75% 58%), hsl(${h2} 75% 48%))`;
+    try{ localStorage.setItem(AV_GRAD_KEY, g); }catch(e){}
+  }
+  return g;
+}
+function getAvatarImg(){ try{ return localStorage.getItem(AV_IMG_KEY) || ''; }catch(e){ return ''; } }
+function renderProfile(){
+  const t = nickT(), n = getNick(), img = getAvatarImg();
+  const av = document.getElementById('avatarEl'), ini = document.getElementById('avatarInitial');
+  document.getElementById('profName').textContent = n || t.def;
+  if(img){ av.style.backgroundImage = `url("${img}")`; ini.textContent = ''; }
+  else{ av.style.backgroundImage = getAvatarGrad(); ini.textContent = Array.from(n || t.ini)[0]; }
+  document.getElementById('photoClearBtn').style.display = img ? '' : 'none';
+}
+const avatarFile = document.getElementById('avatarFile');
+document.getElementById('avatarEl').addEventListener('click', ()=>avatarFile.click());
+avatarFile.addEventListener('change', ()=>{
+  const f = avatarFile.files && avatarFile.files[0];
+  avatarFile.value = '';
+  if(!f) return;
+  const fr = new FileReader();
+  fr.onload = ()=>{
+    const im = new Image();
+    im.onload = ()=>{
+      const S = 160, c = document.createElement('canvas'); c.width = c.height = S;
+      const m = Math.min(im.width, im.height), sx = (im.width - m)/2, sy = (im.height - m)/2;
+      c.getContext('2d').drawImage(im, sx, sy, m, m, 0, 0, S, S);
+      try{ localStorage.setItem(AV_IMG_KEY, c.toDataURL('image/jpeg', 0.85)); }catch(e){ showToast(nickT().photoErr, 2500); }
+      renderProfile();
+    };
+    im.onerror = ()=>showToast(nickT().photoErr, 2500);
+    im.src = fr.result;
+  };
+  fr.readAsDataURL(f);
+});
+document.getElementById('photoClearBtn').addEventListener('click', ()=>{
+  try{ localStorage.removeItem(AV_IMG_KEY); }catch(e){}
+  renderProfile();
+});
+
+window.refreshNickLabel = ()=>{
+  const t = nickT(), n = getNick();
+  document.getElementById('photoClearBtn').textContent = t.photoClear;
+  renderProfile();
+  document.getElementById('nickTitleEl').textContent = t.title;
+  document.getElementById('nickHintEl').textContent = t.hint;
+  document.getElementById('nickSaveBtn').textContent = t.save;
+  document.getElementById('nickClearBtn').textContent = t.clear;
+  nickInput.placeholder = t.ph;
+};
+function openNick(){ nickInput.value = getNick(); nickErr.textContent = ''; nickOverlay.classList.add('active'); setTimeout(()=>nickInput.focus(), 50); }
+function closeNick(){ nickOverlay.classList.remove('active'); }
+function saveNick(){
+  const v = nickInput.value.replace(/\s+/g,' ').trim().slice(0,12);
+  if(!v){ nickErr.textContent = nickT().empty; return; }
+  setNick(v); refreshNickLabel();
+  nickErr.style.color = 'var(--green)'; nickErr.textContent = nickT().saved;
+  setTimeout(()=>{ closeNick(); nickErr.style.color = ''; }, 600);
+}
+document.getElementById('profName').addEventListener('click', openNick);
+document.getElementById('nickCloseBtn').addEventListener('click', closeNick);
+nickOverlay.addEventListener('click', (e)=>{ if(e.target === nickOverlay) closeNick(); });
+document.getElementById('nickSaveBtn').addEventListener('click', saveNick);
+document.getElementById('nickClearBtn').addEventListener('click', ()=>{ setNick(''); nickInput.value = ''; refreshNickLabel(); nickErr.textContent = ''; });
+nickInput.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') saveNick(); });
+refreshNickLabel();
 
 applyLanguage(currentLang);
 
