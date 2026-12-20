@@ -237,8 +237,35 @@
   .settingsBtn:hover{background:var(--grid);}
   .settingsBtn:disabled{opacity:.6;cursor:default;}
   main{position:relative;}
-  .profileDock{position:absolute;top:28px;left:calc(100% + 14px);display:flex;align-items:center;gap:10px;}
-  @media (max-width:1540px){ .profileDock{position:static;margin-bottom:18px;} }
+  .profileDock{position:absolute;top:28px;left:calc(100% + 14px);width:200px;display:flex;flex-direction:column;align-items:flex-start;gap:16px;}
+  .profRow{display:flex;align-items:center;gap:10px;}
+  @media (max-width:1540px){ .profileDock{position:static;width:auto;margin-bottom:18px;} }
+  .sideSec{width:100%;}
+  .sideTitle{font-size:12px;font-weight:800;color:var(--ink-dim);margin-bottom:6px;}
+  .sideList{display:flex;flex-direction:column;gap:6px;}
+  @media (max-width:1540px){ .sideList{flex-direction:row;flex-wrap:wrap;} }
+  .sideItem{
+    border:2px solid var(--ink);border-radius:10px;background:var(--paper);color:var(--ink);
+    padding:5px;font-size:12px;font-weight:700;cursor:pointer;text-align:left;
+    width:100%;max-width:200px;display:flex;align-items:center;gap:8px;
+  }
+  @media (max-width:1540px){ .sideItem{width:auto;min-width:150px;} }
+  .sideThumb{
+    width:44px;height:44px;flex:none;object-fit:cover;border-radius:7px;
+    border:2px solid var(--ink);background:#e8f5ec;
+  }
+  .sideName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .sideItem:hover{box-shadow:2px 2px 0 var(--ink);}
+  .sideHint{font-size:11px;color:var(--ink-dim);line-height:1.4;}
+  .ctxMenu{
+    display:none;position:fixed;z-index:9999;background:var(--paper);
+    border:2px solid var(--ink);border-radius:10px;box-shadow:3px 3px 0 var(--ink);padding:4px;
+  }
+  .ctxMenu button{
+    display:block;border:0;background:transparent;color:var(--ink);font-weight:800;
+    font-size:13px;padding:8px 14px;cursor:pointer;border-radius:7px;white-space:nowrap;
+  }
+  .ctxMenu button:hover{background:#dbe6ff;}
   .avatar{
     width:56px;height:56px;border-radius:50%;flex:none;cursor:pointer;
     border:2px solid var(--ink);color:#fff;font-weight:800;font-size:22px;
@@ -363,10 +390,15 @@
 
 <main>
   <div class="profileDock" id="profileDock">
-    <div class="avatar" id="avatarEl"><span id="avatarInitial">닉</span></div>
-    <div class="profName" id="profName">닉네임</div>
-    <input type="file" id="avatarFile" accept="image/*" hidden>
+    <div class="profRow">
+      <div class="avatar" id="avatarEl"><span id="avatarInitial">닉</span></div>
+      <div class="profName" id="profName">닉네임</div>
+      <input type="file" id="avatarFile" accept="image/*" hidden>
+    </div>
+    <div class="sideSec" id="favSec"></div>
+    <div class="sideSec" id="recentSec"></div>
   </div>
+  <div class="ctxMenu" id="ctxMenu"><button id="ctxFavBtn">⭐</button></div>
   <div class="countRow"><span id="countNum">2</span><span id="countSuffixEl">개의 게임</span></div>
   <div class="grid" id="grid"></div>
   <div class="emptyState" id="emptyState">검색 결과가 없어요. 다른 조건으로 찾아보세요.</div>
@@ -647,7 +679,7 @@ const BUILTIN_GAMES = [
     id:'builtin-clock-game',
     name:'clock game',
     category:'서바이벌',
-    url:'https://kangbaek-ho.github.io/bombgame/',
+    url:'https://kangbaek-ho.github.io/clockgame/',
     thumbnail:'clock_game.png',
     builtin:true,
     published:true,
@@ -657,7 +689,7 @@ const BUILTIN_GAMES = [
     id:'builtin-bombgame',
     name:'bombgame',
     category:'서바이벌',
-    url:'https://kangbaek-ho.github.io/clockgame/',
+    url:'https://kangbaek-ho.github.io/bombgame/',
     thumbnail:'bomb_game.png',
     builtin:true,
     published:true,
@@ -933,6 +965,7 @@ async function attemptOpen(game){
   try{
     await fetch(game.url, {mode:'no-cors', signal:controller.signal, cache:'no-store'});
     clearTimeout(timer);
+    addRecent(game.id);
     openGameInNewTab(game);
   }catch(err){
     clearTimeout(timer);
@@ -1274,7 +1307,7 @@ function renderGrid(){
         ${thumbInnerHTML(g)}
       </div>
       <div class="cardBody">
-        <div class="gameTitle">${escapeHtml(displayName)}</div>
+        <div class="gameTitle">${isFav(g.id) ? '⭐ ' : ''}${escapeHtml(displayName)}</div>
         <div class="gameTag">${escapeHtml(displayTag)}</div>
         <a class="playBtn" href="${escapeHtml(g.url)}" data-id="${escapeHtml(g.id)}" rel="noopener">${escapeHtml(t.playBtn)}</a>
         <div class="linkRow">
@@ -1314,8 +1347,62 @@ grid.addEventListener('click', (e)=>{
   }
 });
 
+// ---- 즐겨찾기 / 최근 실행 ----
+const FAV_KEY = 'fungames_favs', REC_KEY = 'fungames_recent';
+function loadIds(k){ try{ const a = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(a) ? a.filter(x=>typeof x === 'string') : []; }catch(e){ return []; } }
+function saveIds(k, a){ try{ localStorage.setItem(k, JSON.stringify(a)); }catch(e){} }
+function isFav(id){ return loadIds(FAV_KEY).includes(id); }
+function toggleFav(id){
+  const a = loadIds(FAV_KEY);
+  saveIds(FAV_KEY, a.includes(id) ? a.filter(x=>x!==id) : [...a, id]);
+  renderGrid(); renderSide();
+}
+function addRecent(id){
+  const a = loadIds(REC_KEY).filter(x=>x!==id); a.unshift(id);
+  saveIds(REC_KEY, a.slice(0, 5)); renderSide();
+}
+const SIDE_T = {
+  ko:{fav:'⭐ 즐겨찾기', hint:'게임을 우클릭해서 추가해요', rec:'🕘 최근 실행', add:'⭐ 즐겨찾기', del:'★ 즐겨찾기 해제'},
+  en:{fav:'⭐ Favorites', hint:'Right-click a game to add it', rec:'🕘 Recently played', add:'⭐ Favorite', del:'★ Remove favorite'}
+};
+const sideT = ()=>SIDE_T[currentLang] || SIDE_T.ko;
+function renderSide(){
+  const t = sideT(), names = (I18N[currentLang] || I18N.ko).gameNames || {};
+  const all = getAllGames().filter(g=>g.published);
+  const list = ids => ids.map(id=>all.find(g=>g.id === id)).filter(Boolean)
+    .map(g=>`<button class="sideItem" data-id="${escapeHtml(g.id)}"><img class="sideThumb" src="${escapeHtml(g.thumbnail || 'Noimage.png')}" alt="" onerror="this.style.visibility='hidden'"><span class="sideName">${escapeHtml(names[g.id] || g.name)}</span></button>`).join('');
+  const favs = list(loadIds(FAV_KEY)), recs = list(loadIds(REC_KEY));
+  document.getElementById('favSec').innerHTML = `<div class="sideTitle">${t.fav}</div>` +
+    (favs ? `<div class="sideList">${favs}</div>` : `<div class="sideHint">${t.hint}</div>`);
+  document.getElementById('recentSec').innerHTML = recs ? `<div class="sideTitle">${t.rec}</div><div class="sideList">${recs}</div>` : '';
+}
+document.getElementById('profileDock').addEventListener('click', (e)=>{
+  const b = e.target.closest('.sideItem'); if(!b) return;
+  const game = getAllGames().find(g=>g.id === b.dataset.id);
+  if(game) attemptOpen(game);
+});
+const ctxMenu = document.getElementById('ctxMenu'), ctxFavBtn = document.getElementById('ctxFavBtn');
+let ctxId = '';
+function hideCtx(){ ctxMenu.style.display = 'none'; }
+document.addEventListener('contextmenu', (e)=>{
+  const el = e.target.closest('.gameCard, .sideItem');
+  if(!el){ hideCtx(); return; }
+  e.preventDefault();
+  ctxId = el.dataset.id;
+  ctxFavBtn.textContent = isFav(ctxId) ? sideT().del : sideT().add;
+  ctxMenu.style.display = 'block';
+  ctxMenu.style.left = Math.max(4, Math.min(e.clientX, innerWidth - ctxMenu.offsetWidth - 6)) + 'px';
+  ctxMenu.style.top = Math.max(4, Math.min(e.clientY, innerHeight - ctxMenu.offsetHeight - 6)) + 'px';
+});
+ctxFavBtn.addEventListener('click', ()=>{ toggleFav(ctxId); hideCtx(); });
+document.addEventListener('click', hideCtx);
+window.addEventListener('scroll', hideCtx, true);
+window.addEventListener('resize', hideCtx);
+document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape') hideCtx(); });
+
 renderCatChips();
 renderGrid();
+renderSide();
 
 // ---- clock (선택한 나라의 시각) ----
 const clockEl = document.getElementById('clock');
@@ -1437,6 +1524,7 @@ function applyLanguage(lang){
   if(window.refreshInstallLabel) refreshInstallLabel();
   if(window.refreshInappLabel) refreshInappLabel();
   if(window.refreshNickLabel) refreshNickLabel();
+  if(window.renderSide) renderSide();
 }
 
 settingsBtn.addEventListener('click', ()=>{
